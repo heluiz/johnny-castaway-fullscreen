@@ -1,0 +1,8 @@
+dist/
+*.exe
+*.scr
+*.zip
+*.png
+original/
+runtime/
+*.user
