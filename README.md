@@ -6,7 +6,9 @@ Adaptador independente para executar o Johnny Castaway original de 16 bits no Wi
 
 Requisitos: Windows 11 x64, .NET Framework 4.x, acesso à internet para baixar a versão 0.9.0 do WineVDM e sua própria cópia do pacote `johnny-castaway-screensaver.zip` contendo `scrantic-run.zip`.
 
-No PowerShell, na pasta do repositório:
+1. Baixe o arquivo original `johnny-castaway-screensaver.zip` no [Internet Archive](https://archive.org/details/johnny-castaway-screensaver).
+
+2. No PowerShell, na pasta do repositório, execute:
 
 ```powershell
 .\setup.ps1 -OriginalZip 'C:\caminho\johnny-castaway-screensaver.zip'
