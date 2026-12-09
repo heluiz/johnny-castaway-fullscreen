@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Johnny Castaway
+Comment=O náufrago da Sierra (1992), recriado pelo Johnny Reborn
+Exec=/usr/lib/xscreensaver/johnny-castaway
+TryExec=/usr/lib/xscreensaver/johnny-castaway
+StartupNotify=false
+Terminal=false
+Type=Application
+Categories=Screensaver;
+OnlyShowIn=XFCE;
+Hidden=true

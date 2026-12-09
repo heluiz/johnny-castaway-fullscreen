@@ -1,0 +1,7 @@
+#!/bin/sh
+# Johnny Castaway (Sierra/Dynamix, 1992) via Johnny Reborn (C/SDL2, GPLv3).
+# Tela cheia com pixels nitidos; dentro do xfce4-screensaver usa a janela do protetor.
+# Opcoes (variaveis de ambiente): JC_FIT=contain (sem cortes, com bordas)
+#                                 JC_AREA_HEIGHT=480 (mostra o quadro inteiro)
+cd /usr/local/share/johnny-castaway || exit 1
+exec /usr/local/lib/johnny-castaway/jc_reborn nosound "$@"

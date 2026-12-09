@@ -1,0 +1,373 @@
+Johnny Castaway como protetor de tela no Linux (XFCE)
+
+Patch para o Johnny Reborn (https://github.com/jno6809/jc_reborn), commit
+524a5803e4fa65f840379c781f40ce39a927032e, motor livre em C/SDL2 que roda o
+Johnny Castaway a partir dos arquivos originais RESOURCE.MAP e RESOURCE.001.
+
+O que muda:
+- Desenha num quadro virtual de 640x480 e amplia para a tela inteira com
+  pixels nitidos (vizinho mais proximo), sem mudar a resolucao do monitor.
+- Mostra a area de 640x400 do topo (as 80 linhas de baixo sao so o fundo do
+  mar) cobrindo a tela, com recorte central, como o adaptador do Windows.
+  JC_FIT=contain mostra a imagem inteira com bordas; JC_AREA_HEIGHT=480 usa
+  o quadro completo.
+- Dentro do xfce4-screensaver desenha na janela que o protetor passa em
+  XSCREENSAVER_WINDOW.
+- Sozinho em tela cheia, sai com clique, toque ou movimento do mouse, alem
+  do Esc original.
+- Usa o renderizador por software do SDL sem OpenGL, o que reduz bastante o
+  uso de CPU e memoria em maquinas sem aceleracao 3D.
+
+O Johnny Reborn e software livre sob a GNU GPL versao 3 ou posterior. Este
+patch e uma obra derivada e e distribuido sob a mesma licenca
+(https://www.gnu.org/licenses/gpl-3.0.html).
+
+Aplicar: cd jc_reborn && git apply protetor-de-tela-linux.patch
+
+diff --git a/events.c b/events.c
+index 2e823e6..526e1b6 100644
+--- a/events.c
++++ b/events.c
+@@ -34,6 +34,8 @@ static uint32 lastTicks = 0x00ffffff;
+ static int paused   = 0;
+ static int maxSpeed = 0;
+ static int oneFrame = 0;
++static uint32 evStartTicks = 0;
++static int evMotion = 0;
+ 
+ int evHotKeysEnabled = 0;
+ 
+@@ -84,6 +86,25 @@ static void eventsProcessEvents()
+                 }
+                 break;
+ 
++            case SDL_MOUSEBUTTONDOWN:
++            case SDL_FINGERDOWN:
++                if (grExitOnInput()) {
++                    graphicsEnd();
++                    exit(255);
++                }
++                break;
++
++            case SDL_MOUSEMOTION:
++                // Ignora o movimento "fantasma" dos primeiros instantes
++                if (grExitOnInput() && SDL_GetTicks() - evStartTicks > 1500) {
++                    evMotion += abs(event.motion.xrel) + abs(event.motion.yrel);
++                    if (evMotion > 8) {
++                        graphicsEnd();
++                        exit(255);
++                    }
++                }
++                break;
++
+             case SDL_WINDOWEVENT:
+                 grRefreshDisplay();
+                 break;
+@@ -100,6 +121,7 @@ static void eventsProcessEvents()
+ void eventsInit()
+ {
+     lastTicks = SDL_GetTicks();
++    evStartTicks = lastTicks;
+ }
+ 
+ 
+diff --git a/graphics.c b/graphics.c
+index 425fe36..c87e860 100644
+--- a/graphics.c
++++ b/graphics.c
+@@ -24,6 +24,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <time.h>
++#include <stdint.h>
+ #include <SDL2/SDL.h>
+ 
+ #include "mytypes.h"
+@@ -35,6 +36,19 @@
+ 
+ static SDL_Window *sdl_window;
+ 
++/* Modo protetor de tela (Linux): desenha num quadro virtual 640x480 e
++   amplia para a tela inteira, com pixels nitidos e sem mudar a resolucao.
++   Dentro do xfce4-screensaver/xscreensaver usa a janela recebida em
++   XSCREENSAVER_WINDOW. */
++static SDL_Renderer *grRenderer = NULL;
++static SDL_Texture  *grTexture  = NULL;
++static SDL_Surface  *grScreen   = NULL;
++static int grForeign    = 0;
++static int grFitContain = 0;
++static int grAreaHeight = 400;
++
++static void grPresent();
++
+ static uint8 ttmPalette[16][4];
+ 
+ static SDL_Surface *grSavedZonesLayer = NULL;
+@@ -112,27 +126,68 @@ void grLoadPalette(struct TPalResource *palResource)
+ 
+ void graphicsInit()
+ {
++    const char *env;
++
++    env = getenv("JC_FIT");
++    grFitContain = (env != NULL && !strcmp(env, "contain"));
++    env = getenv("JC_AREA_HEIGHT");
++    if (env != NULL) {
++        grAreaHeight = atoi(env);
++        if (grAreaHeight < 1 || grAreaHeight > 480)
++            grAreaHeight = 400;
++    }
++
++    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
++    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
++    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");   /* sem OpenGL (llvmpipe e lento aqui) */
+     SDL_Init(SDL_INIT_VIDEO);
+ 
+-    sdl_window = SDL_CreateWindow(
+-        "Johnny Reborn ...?",
+-        SDL_WINDOWPOS_UNDEFINED,
+-        SDL_WINDOWPOS_UNDEFINED,
+-        SCREEN_WIDTH,
+-        SCREEN_HEIGHT,
+-        (grWindowed ? 0 : SDL_WINDOW_FULLSCREEN)
+-    );
++    env = getenv("XSCREENSAVER_WINDOW");
++    if (env != NULL && *env) {
++        unsigned long xid = strtoul(env, NULL, 0);
++        if (xid != 0) {
++            sdl_window = SDL_CreateWindowFrom((void *) (uintptr_t) xid);
++            if (sdl_window != NULL)
++                grForeign = 1;
++        }
++    }
++
++    if (sdl_window == NULL)
++        sdl_window = SDL_CreateWindow(
++            "Johnny Castaway",
++            SDL_WINDOWPOS_CENTERED,
++            SDL_WINDOWPOS_CENTERED,
++            SCREEN_WIDTH,
++            SCREEN_HEIGHT,
++            (grWindowed ? SDL_WINDOW_RESIZABLE : SDL_WINDOW_FULLSCREEN_DESKTOP)
++        );
+ 
+     if (sdl_window == NULL)
+         fatalError("Could not create window: %s", SDL_GetError());
+ 
++    grRenderer = SDL_CreateRenderer(sdl_window, -1, SDL_RENDERER_SOFTWARE);
++    if (grRenderer == NULL)
++        grRenderer = SDL_CreateRenderer(sdl_window, -1, 0);
++    if (grRenderer == NULL)
++        fatalError("Could not create renderer: %s", SDL_GetError());
++
++    grScreen = SDL_CreateRGBSurfaceWithFormat(0, SCREEN_WIDTH, SCREEN_HEIGHT,
++                                              32, SDL_PIXELFORMAT_RGB888);
++    grTexture = SDL_CreateTexture(grRenderer, SDL_PIXELFORMAT_RGB888,
++                                  SDL_TEXTUREACCESS_STREAMING,
++                                  SCREEN_WIDTH, SCREEN_HEIGHT);
++    if (grScreen == NULL || grTexture == NULL)
++        fatalError("Could not create screen buffer: %s", SDL_GetError());
++
++    SDL_FillRect(grScreen, NULL, SDL_MapRGB(grScreen->format, 0, 0, 0));
++
+     grScreenOrigin.x = (SCREEN_WIDTH - 640) / 2;
+     grScreenOrigin.y = (SCREEN_HEIGHT - 480) / 2;
+ 
+-    if (!grWindowed)
++    if (!grWindowed && !grForeign)
+         SDL_ShowCursor(SDL_DISABLE);
+ 
+-    SDL_UpdateWindowSurface(sdl_window);
++    grPresent();
+ 
+     grLoadPalette(palResources[0]);  // TODO ?
+ 
+@@ -144,19 +199,64 @@ void graphicsInit()
+ 
+ void graphicsEnd()
+ {
++    if (grTexture != NULL)
++        SDL_DestroyTexture(grTexture);
++    if (grRenderer != NULL)
++        SDL_DestroyRenderer(grRenderer);
++    if (grScreen != NULL)
++        SDL_FreeSurface(grScreen);
+     SDL_DestroyWindow(sdl_window);
+     SDL_Quit();
+ }
+ 
+ 
++/* Sair com qualquer toque/movimento so quando roda sozinho em tela cheia
++   (dentro do xfce4-screensaver quem cuida disso e o proprio protetor). */
++int grExitOnInput()
++{
++    return !grWindowed && !grForeign;
++}
++
++
++static void grPresent()
++{
++    int outW = 0, outH = 0;
++
++    if (SDL_GetRendererOutputSize(grRenderer, &outW, &outH) != 0
++            || outW <= 0 || outH <= 0)
++        return;
++
++    SDL_UpdateTexture(grTexture, NULL, grScreen->pixels, grScreen->pitch);
++
++    /* Area util do quadro original: 640 x grAreaHeight a partir do topo
++       (as ultimas 80 linhas sao so o fundo do mar), como no adaptador do
++       Windows. Ampliada para cobrir a tela, cortando o excesso no centro. */
++    SDL_Rect src = { grScreenOrigin.x, grScreenOrigin.y, 640, grAreaHeight };
++    double sx = (double) outW / src.w;
++    double sy = (double) outH / src.h;
++    double scale = grFitContain ? (sx < sy ? sx : sy) : (sx > sy ? sx : sy);
++    int w = (int) (src.w * scale + 0.5);
++    int h = (int) (src.h * scale + 0.5);
++    SDL_Rect dst = { (outW - w) / 2, (outH - h) / 2, w, h };
++
++    SDL_SetRenderDrawColor(grRenderer, 0, 0, 0, 255);
++    SDL_RenderClear(grRenderer);
++    SDL_RenderCopy(grRenderer, grTexture, &src, &dst);
++    SDL_RenderPresent(grRenderer);
++}
++
++
+ void grRefreshDisplay()
+ {
+-    SDL_UpdateWindowSurface(sdl_window);
++    grPresent();
+ }
+ 
+ 
+ void grToggleFullScreen()
+ {
++    if (grForeign)
++        return;
++
+     grWindowed = !grWindowed;
+ 
+     if (grWindowed) {
+@@ -164,11 +264,11 @@ void grToggleFullScreen()
+         SDL_ShowCursor(SDL_ENABLE);
+     }
+     else {
+-        SDL_SetWindowFullscreen(sdl_window, SDL_WINDOW_FULLSCREEN);
++        SDL_SetWindowFullscreen(sdl_window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+         SDL_ShowCursor(SDL_DISABLE);
+     }
+ 
+-    SDL_UpdateWindowSurface(sdl_window);
++    grPresent();
+ }
+ 
+ 
+@@ -180,14 +280,14 @@ void grUpdateDisplay(struct TTtmThread *ttmBackgroundThread,
+     if (grBackgroundSfc != NULL)
+         SDL_BlitSurface(grBackgroundSfc,
+                         NULL,
+-                        SDL_GetWindowSurface(sdl_window),
++                        grScreen,
+                         &grScreenOrigin);
+ 
+     // If not NULL, blit the optional layer of saved zones
+     if (grSavedZonesLayer != NULL)
+         SDL_BlitSurface(grSavedZonesLayer,
+                         NULL,
+-                        SDL_GetWindowSurface(sdl_window),
++                        grScreen,
+                         &grScreenOrigin);
+ 
+ 
+@@ -196,7 +296,7 @@ void grUpdateDisplay(struct TTtmThread *ttmBackgroundThread,
+         if (ttmThreads[i].isRunning)
+             SDL_BlitSurface(ttmThreads[i].ttmLayer,
+                             NULL,
+-                            SDL_GetWindowSurface(sdl_window),
++                            grScreen,
+                             &grScreenOrigin);
+ 
+     // Finally, blit the holiday layer
+@@ -204,14 +304,14 @@ void grUpdateDisplay(struct TTtmThread *ttmBackgroundThread,
+         if (ttmHolidayThread->isRunning)
+             SDL_BlitSurface(ttmHolidayThread->ttmLayer,
+                             NULL,
+-                            SDL_GetWindowSurface(sdl_window),
++                            grScreen,
+                             &grScreenOrigin);
+ 
+     // Wait for the tick ...
+     eventsWaitTick(grUpdateDelay);
+ 
+     // ... and refresh the display
+-    SDL_UpdateWindowSurface(sdl_window);
++    grPresent();
+ }
+ 
+ 
+@@ -604,7 +704,7 @@ void grLoadBmp(struct TTtmSlot *ttmSlot, uint16 slotNo, char *strArg)
+ void grFadeOut()
+ {
+     static int fadeOutType = 0;
+-    SDL_Surface *sfc = SDL_GetWindowSurface(sdl_window);
++    SDL_Surface *sfc = grScreen;
+     SDL_Surface *tmpSfc = grNewLayer();
+ 
+ 
+@@ -621,7 +721,7 @@ void grFadeOut()
+                     radius << 1, radius << 1, 5, 5);
+                 SDL_BlitSurface(tmpSfc, NULL, sfc, &grScreenOrigin);
+                 eventsWaitTick(1);
+-                SDL_UpdateWindowSurface(sdl_window);
++                grPresent();
+             }
+             break;
+ 
+@@ -630,7 +730,7 @@ void grFadeOut()
+             for (int i=1; i <= 20; i++) {
+                 grDrawRect(sfc, grScreenOrigin.x + 320 - i*16, grScreenOrigin.y + 240 - i*12, i*32, i*24, 5);
+                 eventsWaitTick(1);
+-                SDL_UpdateWindowSurface(sdl_window);
++                grPresent();
+             }
+             break;
+ 
+@@ -639,7 +739,7 @@ void grFadeOut()
+             for (int i=600; i >= 0; i -= 40) {
+                 grDrawRect(sfc, grScreenOrigin.x + i, grScreenOrigin.y, 40, 480, 5);
+                 eventsWaitTick(1);
+-                SDL_UpdateWindowSurface(sdl_window);
++                grPresent();
+             }
+             break;
+ 
+@@ -648,7 +748,7 @@ void grFadeOut()
+             for (int i=0; i < 640; i += 40) {
+                 grDrawRect(sfc, grScreenOrigin.x + i, grScreenOrigin.y, 40, 480, 5);
+                 eventsWaitTick(1);
+-                SDL_UpdateWindowSurface(sdl_window);
++                grPresent();
+             }
+             break;
+ 
+@@ -658,7 +758,7 @@ void grFadeOut()
+                 grDrawRect(sfc, grScreenOrigin.x + 320+i, grScreenOrigin.y, 20, 480, 5);
+                 grDrawRect(sfc, grScreenOrigin.x + 300-i, grScreenOrigin.y, 20, 480, 5);
+                 eventsWaitTick(1);
+-                SDL_UpdateWindowSurface(sdl_window);
++                grPresent();
+             }
+             break;
+     }
+diff --git a/graphics.h b/graphics.h
+index 2b20456..0abaaf3 100644
+--- a/graphics.h
++++ b/graphics.h
+@@ -80,6 +80,7 @@ extern int grUpdateDelay;
+ 
+ void graphicsInit();
+ void graphicsEnd();
++int  grExitOnInput();
+ void grRefreshDisplay();
+ void grToggleFullScreen();
+ void grUpdateDisplay(struct TTtmThread *ttmBackgroundThread,

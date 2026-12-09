@@ -1,0 +1,2 @@
+# Arquivos usados no Linux precisam de fim de linha LF, mesmo clonados no Windows
+linux/** text eol=lf
