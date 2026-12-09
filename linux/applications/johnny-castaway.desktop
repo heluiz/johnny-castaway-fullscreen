@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Johnny Castaway
+Comment=Assistir ao Johnny Castaway em tela cheia (mexa o mouse ou aperte uma tecla para sair)
+Exec=/usr/local/bin/johnny-castaway
+Icon=applications-games
+Terminal=false
+Type=Application
+Categories=Game;Amusement;
